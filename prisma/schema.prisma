@@ -1,0 +1,302 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ===== ENUMERATIONS =====
+
+enum DealStage {
+  pre_pipeline
+  pipeline
+  partner_review
+  diligence
+  ic
+  term_sheet
+  closed_won
+  closed_lost
+  archived
+}
+
+enum DealStatus {
+  new
+  triaging
+  fast_moving
+  blocked
+  awaiting_response
+  awaiting_materials
+  references_in_progress
+  meeting_scheduled
+  deprioritized
+  passed
+}
+
+enum TaskType {
+  schedule_next_call
+  send_diligence_request
+  request_deck
+  request_dataroom
+  review_materials
+  reference_checks
+  customer_calls
+  internal_debrief
+  partner_sync
+  update_affinity_fields
+  other
+}
+
+enum TaskStatus {
+  open
+  in_progress
+  blocked
+  done
+  canceled
+}
+
+enum BlockerReason {
+  waiting_on_times
+  waiting_on_deck
+  waiting_on_dataroom
+  waiting_on_data
+  waiting_on_internal_owner
+  waiting_on_partner_time
+  waiting_on_references
+  other
+}
+
+// ===== USERS (internal team) =====
+model User {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email           String   @unique
+  fullName        String   @map("full_name")
+  slackUserId     String?  @unique @map("slack_user_id")
+  affinityUserId  String?  @unique @map("affinity_user_id")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Relations
+  ownedDeals      Deal[]       @relation("DealOwner")
+  dealTeamMemberships DealTeam[]
+  assignedTasks   DealTask[]   @relation("TaskAssignee")
+  createdTasks    DealTask[]   @relation("TaskCreator")
+  dealNotes       DealNote[]
+
+  @@map("users")
+}
+
+// ===== ORGANIZATIONS (Affinity companies) =====
+model Organization {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  affinityOrgId String   @unique @map("affinity_org_id")
+  name          String
+  website       String?
+  description   String?
+  hqLocation    String?  @map("hq_location")
+  sectors       String[] @default([])
+  tags          String[] @default([])
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Relations
+  deal              Deal?
+  organizationPeople OrganizationPerson[]
+
+  @@map("organizations")
+}
+
+// ===== PEOPLE (founders + relevant execs) =====
+model Person {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  affinityPersonId String? @unique @map("affinity_person_id")
+  fullName        String   @map("full_name")
+  title           String?
+  email           String?
+  linkedinUrl     String?  @map("linkedin_url")
+  location        String?
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Relations
+  organizationPeople OrganizationPerson[]
+
+  @@map("people")
+}
+
+// ===== ORGANIZATION PEOPLE (relationship) =====
+model OrganizationPerson {
+  organizationId String   @map("organization_id") @db.Uuid
+  personId       String   @map("person_id") @db.Uuid
+  relationship   String   // 'founder', 'ceo', 'cto', 'exec', 'board'
+  isPrimary      Boolean  @default(false) @map("is_primary")
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  person         Person       @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, personId])
+  @@map("organization_people")
+}
+
+// ===== DEALS (operating wrapper around an organization) =====
+model Deal {
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organizationId  String       @unique @map("organization_id") @db.Uuid
+  stage           DealStage    @default(pre_pipeline)
+  status          DealStatus   @default(new)
+  source          String?      // intro / inbound / scout / event / etc.
+  affinityUrl     String?      @map("affinity_url")
+  ownerUserId     String?      @map("owner_user_id") @db.Uuid
+  dealTeamUserIds String[]     @default([]) @map("deal_team_user_ids") @db.Uuid
+  fastMoving      Boolean      @default(false) @map("fast_moving")
+
+  // Operating fields for summaries
+  lastTouchAt     DateTime?    @map("last_touch_at") @db.Timestamptz
+  nextStepText    String?      @map("next_step_text")
+  nextStepDueAt   DateTime?    @map("next_step_due_at") @db.Timestamptz
+  blocker         BlockerReason?
+  blockerNotes    String?      @map("blocker_notes")
+
+  // Audit
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Relations
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  owner           User?        @relation("DealOwner", fields: [ownerUserId], references: [id])
+  dealTeam        DealTeam[]
+  tasks           DealTask[]
+  notes           DealNote[]
+  events          DealEvent[]
+  slackThread     SlackThread?
+  summaryItems    SummaryItem[]
+
+  @@index([stage, status])
+  @@index([nextStepDueAt])
+  @@map("deals")
+}
+
+// ===== DEAL TEAM (normalized membership) =====
+model DealTeam {
+  dealId  String @map("deal_id") @db.Uuid
+  userId  String @map("user_id") @db.Uuid
+  role    String @default("team") // 'owner' | 'team' | 'observer'
+
+  deal    Deal   @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([dealId, userId])
+  @@map("deal_team")
+}
+
+// ===== TASKS / ACTION ITEMS =====
+model DealTask {
+  id                String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  dealId            String        @map("deal_id") @db.Uuid
+  type              TaskType
+  title             String
+  status            TaskStatus    @default(open)
+  assignedToUserId  String?       @map("assigned_to_user_id") @db.Uuid
+  dueAt             DateTime?     @map("due_at") @db.Timestamptz
+  blockedReason     BlockerReason? @map("blocked_reason")
+  notes             String?
+  createdByUserId   String?       @map("created_by_user_id") @db.Uuid
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  deal              Deal          @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  assignedTo        User?         @relation("TaskAssignee", fields: [assignedToUserId], references: [id])
+  createdBy         User?         @relation("TaskCreator", fields: [createdByUserId], references: [id])
+
+  @@index([dealId])
+  @@index([dueAt])
+  @@map("deal_tasks")
+}
+
+// ===== NOTES (lightweight narrative) =====
+model DealNote {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  dealId        String   @map("deal_id") @db.Uuid
+  authorUserId  String?  @map("author_user_id") @db.Uuid
+  body          String
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  deal          Deal     @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  author        User?    @relation(fields: [authorUserId], references: [id])
+
+  @@map("deal_notes")
+}
+
+// ===== EVENT LOG (append-only) =====
+model DealEvent {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  dealId          String   @map("deal_id") @db.Uuid
+  eventType       String   @map("event_type") // 'entered_pre_pipeline', 'status_changed', etc.
+  eventSource     String   @map("event_source") // 'affinity_webhook' | 'affinity_poller' | 'slack' | 'system'
+  externalEventId String?  @map("external_event_id") // Idempotency key
+  payload         Json     @default("{}")
+  occurredAt      DateTime @default(now()) @map("occurred_at") @db.Timestamptz
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  deal            Deal     @relation(fields: [dealId], references: [id], onDelete: Cascade)
+
+  @@unique([eventSource, externalEventId])
+  @@map("deal_events")
+}
+
+// ===== SLACK THREAD LINKAGE =====
+model SlackThread {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  dealId         String   @unique @map("deal_id") @db.Uuid
+  workspaceId    String   @map("workspace_id")
+  channelId      String   @map("channel_id")
+  threadTs       String   @map("thread_ts")
+  rootMessageTs  String   @map("root_message_ts")
+  lastPostedAt   DateTime? @map("last_posted_at") @db.Timestamptz
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  deal           Deal     @relation(fields: [dealId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, channelId, threadTs])
+  @@map("slack_threads")
+}
+
+// ===== SUMMARY RUNS (for Monday/Friday archives) =====
+model SummaryRun {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  runType           String   @map("run_type") // 'monday' | 'friday' | 'manual'
+  periodStart       DateTime @map("period_start") @db.Timestamptz
+  periodEnd         DateTime @map("period_end") @db.Timestamptz
+  postedToChannelId String?  @map("posted_to_channel_id")
+  postedMessageTs   String?  @map("posted_message_ts")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  items             SummaryItem[]
+
+  @@map("summary_runs")
+}
+
+model SummaryItem {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  summaryRunId  String   @map("summary_run_id") @db.Uuid
+  dealId        String   @map("deal_id") @db.Uuid
+  category      String   // 'new', 'fast_moving', 'blocked', 'needs_owner', 'aging', 'stage_change'
+  snapshot      Json     // Store the exact rendered snapshot for audit
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  summaryRun    SummaryRun @relation(fields: [summaryRunId], references: [id], onDelete: Cascade)
+  deal          Deal       @relation(fields: [dealId], references: [id], onDelete: Cascade)
+
+  @@map("summary_items")
+}
+
+// ===== INTEGRATION STATE (poller cursors, tokens) =====
+model IntegrationState {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  key       String   @unique
+  value     Json     @default("{}")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("integration_state")
+}
