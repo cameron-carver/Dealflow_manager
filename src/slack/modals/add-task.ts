@@ -36,14 +36,15 @@ function getDefaultDueDate(taskType?: TaskType): Date {
 export function buildAddTaskModal(
   dealId: string,
   companyName: string,
-  defaultAssigneeSlackId?: string
+  defaultAssigneeSlackId?: string,
+  channelId?: string
 ): ModalView {
   const defaultDueDate = getDefaultDueDate();
 
   return {
     type: 'modal',
     callback_id: 'add_task_submit',
-    private_metadata: JSON.stringify({ dealId }),
+    private_metadata: JSON.stringify({ dealId, channelId }),
     title: {
       type: 'plain_text',
       text: 'Add Task',

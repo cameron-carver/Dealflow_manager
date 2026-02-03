@@ -12,6 +12,7 @@ const AFFINITY_URL_PATTERNS = [
   /affinity\.co\/companies\/(\d+)/,
   /affinity\.co\/organizations\/(\d+)/,
   /app\.affinity\.co\/companies\/(\d+)/,
+  /app\.affinity\.co\/organizations\/(\d+)/,
 ];
 
 /**

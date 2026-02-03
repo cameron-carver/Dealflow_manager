@@ -1,4 +1,4 @@
-import { App, ViewSubmitAction } from '@slack/bolt';
+import { App } from '@slack/bolt';
 import { parseISO } from 'date-fns';
 import { logger } from '../../lib/logger';
 import { dealService } from '../../services/deal.service';
@@ -9,8 +9,28 @@ import {
   DealStage,
   BlockerReason,
   TaskType,
-  TaskStatus,
 } from '../../types';
+
+/**
+ * Helper to post error message to user via ephemeral message
+ */
+async function postErrorToUser(
+  client: any,
+  userId: string,
+  channelId: string | undefined,
+  message: string
+): Promise<void> {
+  if (!channelId) return;
+  try {
+    await client.chat.postEphemeral({
+      channel: channelId,
+      user: userId,
+      text: `❌ ${message}`,
+    });
+  } catch (error) {
+    logger.error('Failed to post error ephemeral', { error });
+  }
+}
 
 /**
  * Register view submission handlers on the Slack app
@@ -18,18 +38,28 @@ import {
 export function registerViewHandlers(app: App): void {
   // Assign Owner submission
   app.view('assign_owner_submit', async ({ ack, body, view, client }) => {
+    const metadata = JSON.parse(view.private_metadata || '{}');
+    const dealId = metadata.dealId;
+    const channelId = metadata.channelId;
+    const userId = body.user.id;
+
+    // Validate required fields
+    const ownerSlackId = view.state.values.owner_block?.owner_select?.selected_user;
+    if (!ownerSlackId) {
+      await ack({
+        response_action: 'errors',
+        errors: {
+          owner_block: 'Please select an owner',
+        },
+      });
+      return;
+    }
+
     await ack();
 
     try {
-      const metadata = JSON.parse(view.private_metadata);
-      const dealId = metadata.dealId;
-      const userId = body.user.id;
-
-      // Extract values
-      const ownerSlackId =
-        view.state.values.owner_block.owner_select.selected_user!;
       const teamSlackIds =
-        view.state.values.team_block.team_select.selected_users || [];
+        view.state.values.team_block?.team_select?.selected_users || [];
       const status =
         (view.state.values.status_block?.status_select?.selected_option
           ?.value as DealStatus) || DealStatus.triaging;
@@ -92,24 +122,41 @@ export function registerViewHandlers(app: App): void {
       logger.info('Owner assigned via modal', { dealId, ownerUserId: owner.id });
     } catch (error) {
       logger.error('Error handling assign owner submission', { error });
+      await postErrorToUser(client, userId, channelId, 'Failed to assign owner. Please try again.');
     }
   });
 
   // Set Next Step submission
   app.view('set_next_step_submit', async ({ ack, body, view, client }) => {
+    const metadata = JSON.parse(view.private_metadata || '{}');
+    const dealId = metadata.dealId;
+    const channelId = metadata.channelId;
+    const userId = body.user.id;
+
+    // Validate required fields
+    const nextStepText = view.state.values.next_step_block?.next_step_input?.value;
+    const dueDateStr = view.state.values.due_date_block?.due_date_input?.selected_date;
+
+    const errors: Record<string, string> = {};
+    if (!nextStepText) {
+      errors.next_step_block = 'Please enter a next step';
+    }
+    if (!dueDateStr) {
+      errors.due_date_block = 'Please select a due date';
+    }
+
+    if (Object.keys(errors).length > 0) {
+      await ack({
+        response_action: 'errors',
+        errors,
+      });
+      return;
+    }
+
     await ack();
 
     try {
-      const metadata = JSON.parse(view.private_metadata);
-      const dealId = metadata.dealId;
-      const userId = body.user.id;
-
-      // Extract values
-      const nextStepText =
-        view.state.values.next_step_block.next_step_input.value!;
-      const dueDateStr =
-        view.state.values.due_date_block.due_date_input.selected_date!;
-      const dueAt = parseISO(dueDateStr);
+      const dueAt = parseISO(dueDateStr!);
 
       const blockerToggle =
         view.state.values.blocker_toggle_block?.blocker_toggle?.selected_options ||
@@ -142,7 +189,7 @@ export function registerViewHandlers(app: App): void {
       // Update deal
       const deal = await dealService.setNextStep({
         dealId,
-        nextStepText,
+        nextStepText: nextStepText!,
         dueAt,
         blocker: blockerReason,
         blockerNotes,
@@ -154,7 +201,7 @@ export function registerViewHandlers(app: App): void {
         await dealService.createTask({
           dealId,
           type: TaskType.other,
-          title: nextStepText,
+          title: nextStepText!,
           assigneeUserId: deal.owner?.id,
           dueAt,
           createdByUserId: actor.id,
@@ -173,7 +220,7 @@ export function registerViewHandlers(app: App): void {
           channel: deal.slackThread.channelId,
           thread_ts: deal.slackThread.threadTs,
           blocks: buildThreadReplyBlocks('next_step_set', {
-            nextStepText,
+            nextStepText: nextStepText!,
             dueAt,
           }),
         });
@@ -182,22 +229,33 @@ export function registerViewHandlers(app: App): void {
       logger.info('Next step set via modal', { dealId, nextStepText });
     } catch (error) {
       logger.error('Error handling set next step submission', { error });
+      await postErrorToUser(client, userId, channelId, 'Failed to set next step. Please try again.');
     }
   });
 
   // Update Status submission
   app.view('update_status_submit', async ({ ack, body, view, client }) => {
+    const metadata = JSON.parse(view.private_metadata || '{}');
+    const dealId = metadata.dealId;
+    const channelId = metadata.channelId;
+    const userId = body.user.id;
+
+    // Validate required fields
+    const statusValue = view.state.values.status_block?.status_select?.selected_option?.value;
+    if (!statusValue) {
+      await ack({
+        response_action: 'errors',
+        errors: {
+          status_block: 'Please select a status',
+        },
+      });
+      return;
+    }
+
     await ack();
 
     try {
-      const metadata = JSON.parse(view.private_metadata);
-      const dealId = metadata.dealId;
-      const currentStage = metadata.currentStage as DealStage;
-      const userId = body.user.id;
-
-      // Extract values
-      const status = view.state.values.status_block.status_select.selected_option
-        ?.value as DealStatus;
+      const status = statusValue as DealStatus;
 
       const blockerReason =
         status === DealStatus.blocked
@@ -263,22 +321,41 @@ export function registerViewHandlers(app: App): void {
       logger.info('Status updated via modal', { dealId, status });
     } catch (error) {
       logger.error('Error handling update status submission', { error });
+      await postErrorToUser(client, userId, channelId, 'Failed to update status. Please try again.');
     }
   });
 
   // Add Task submission
   app.view('add_task_submit', async ({ ack, body, view, client }) => {
+    const metadata = JSON.parse(view.private_metadata || '{}');
+    const dealId = metadata.dealId;
+    const channelId = metadata.channelId;
+    const userId = body.user.id;
+
+    // Validate required fields
+    const taskTypeValue = view.state.values.task_type_block?.task_type_select?.selected_option?.value;
+    const title = view.state.values.title_block?.title_input?.value;
+
+    const errors: Record<string, string> = {};
+    if (!taskTypeValue) {
+      errors.task_type_block = 'Please select a task type';
+    }
+    if (!title) {
+      errors.title_block = 'Please enter a task title';
+    }
+
+    if (Object.keys(errors).length > 0) {
+      await ack({
+        response_action: 'errors',
+        errors,
+      });
+      return;
+    }
+
     await ack();
 
     try {
-      const metadata = JSON.parse(view.private_metadata);
-      const dealId = metadata.dealId;
-      const userId = body.user.id;
-
-      // Extract values
-      const taskType = view.state.values.task_type_block.task_type_select
-        .selected_option?.value as TaskType;
-      const title = view.state.values.title_block.title_input.value!;
+      const taskType = taskTypeValue as TaskType;
       const assigneeSlackId =
         view.state.values.assignee_block?.assignee_select?.selected_user;
       const dueDateStr =
@@ -312,7 +389,7 @@ export function registerViewHandlers(app: App): void {
       const task = await dealService.createTask({
         dealId,
         type: taskType,
-        title,
+        title: title!,
         assigneeUserId,
         dueAt,
         notes,
@@ -326,7 +403,7 @@ export function registerViewHandlers(app: App): void {
           channel: deal.slackThread.channelId,
           thread_ts: deal.slackThread.threadTs,
           blocks: buildThreadReplyBlocks('task_created', {
-            title,
+            title: title!,
             dueAt,
           }),
         });
@@ -335,21 +412,33 @@ export function registerViewHandlers(app: App): void {
       logger.info('Task created via modal', { dealId, taskId: task.id, title });
     } catch (error) {
       logger.error('Error handling add task submission', { error });
+      await postErrorToUser(client, userId, channelId, 'Failed to create task. Please try again.');
     }
   });
 
   // Archive submission
   app.view('archive_submit', async ({ ack, body, view, client }) => {
+    const metadata = JSON.parse(view.private_metadata || '{}');
+    const dealId = metadata.dealId;
+    const channelId = metadata.channelId;
+    const userId = body.user.id;
+
+    // Validate required fields
+    const dispositionValue = view.state.values.disposition_block?.disposition_select?.selected_option?.value;
+    if (!dispositionValue) {
+      await ack({
+        response_action: 'errors',
+        errors: {
+          disposition_block: 'Please select a disposition',
+        },
+      });
+      return;
+    }
+
     await ack();
 
     try {
-      const metadata = JSON.parse(view.private_metadata);
-      const dealId = metadata.dealId;
-      const userId = body.user.id;
-
-      // Extract values
-      const disposition = view.state.values.disposition_block.disposition_select
-        .selected_option?.value as 'passed' | 'archived';
+      const disposition = dispositionValue as 'passed' | 'archived';
       const reason = view.state.values.reason_block?.reason_input?.value;
       const reengagementTag =
         view.state.values.reengage_tag_block?.reengage_tag_input?.value;
@@ -392,21 +481,32 @@ export function registerViewHandlers(app: App): void {
       logger.info('Deal archived via modal', { dealId, disposition });
     } catch (error) {
       logger.error('Error handling archive submission', { error });
+      await postErrorToUser(client, userId, channelId, 'Failed to archive deal. Please try again.');
     }
   });
 
   // Add Note submission
   app.view('add_note_submit', async ({ ack, body, view, client }) => {
+    const metadata = JSON.parse(view.private_metadata || '{}');
+    const dealId = metadata.dealId;
+    const channelId = metadata.channelId;
+    const userId = body.user.id;
+
+    // Validate required fields
+    const noteBody = view.state.values.note_block?.note_input?.value;
+    if (!noteBody) {
+      await ack({
+        response_action: 'errors',
+        errors: {
+          note_block: 'Please enter a note',
+        },
+      });
+      return;
+    }
+
     await ack();
 
     try {
-      const metadata = JSON.parse(view.private_metadata);
-      const dealId = metadata.dealId;
-      const userId = body.user.id;
-
-      // Extract values
-      const noteBody = view.state.values.note_block.note_input.value!;
-
       // Get actor
       const actorInfo = await client.users.info({ user: userId });
       const actor = await userService.getOrCreateFromSlack({
@@ -435,6 +535,7 @@ export function registerViewHandlers(app: App): void {
       logger.info('Note added via modal', { dealId });
     } catch (error) {
       logger.error('Error handling add note submission', { error });
+      await postErrorToUser(client, userId, channelId, 'Failed to add note. Please try again.');
     }
   });
 }

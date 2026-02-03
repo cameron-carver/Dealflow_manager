@@ -9,14 +9,15 @@ export function buildSetNextStepModal(
   dealId: string,
   companyName: string,
   currentNextStep?: string,
-  currentDueDate?: Date
+  currentDueDate?: Date,
+  channelId?: string
 ): ModalView {
   const defaultDueDate = addBusinessDays(new Date(), 3);
 
   return {
     type: 'modal',
     callback_id: 'set_next_step_submit',
-    private_metadata: JSON.stringify({ dealId }),
+    private_metadata: JSON.stringify({ dealId, channelId }),
     title: {
       type: 'plain_text',
       text: 'Set Next Step',

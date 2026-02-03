@@ -3,11 +3,15 @@ import { ModalView } from '@slack/bolt';
 /**
  * Build the Archive/Pass modal
  */
-export function buildArchiveModal(dealId: string, companyName: string): ModalView {
+export function buildArchiveModal(
+  dealId: string,
+  companyName: string,
+  channelId?: string
+): ModalView {
   return {
     type: 'modal',
     callback_id: 'archive_submit',
-    private_metadata: JSON.stringify({ dealId }),
+    private_metadata: JSON.stringify({ dealId, channelId }),
     title: {
       type: 'plain_text',
       text: 'Archive / Pass',

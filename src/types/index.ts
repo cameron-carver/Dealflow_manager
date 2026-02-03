@@ -133,6 +133,7 @@ export interface DealWithRelations {
   slackThread: {
     channelId: string;
     threadTs: string;
+    rootMessageTs: string;
   } | null;
   createdAt: Date;
   updatedAt: Date;

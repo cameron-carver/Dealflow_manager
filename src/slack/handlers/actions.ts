@@ -11,9 +11,8 @@ import {
   buildAddNoteModal,
 } from '../modals';
 import { buildDealCardBlocks, buildThreadReplyBlocks } from '../blocks/deal-card';
-import { config } from '../../config';
 import { enrichDealFromAffinity } from '../../integrations/affinity';
-import { DealStage, DealStatus } from '../../types';
+import { DealStage } from '../../types';
 
 /**
  * Extract deal ID from action value
@@ -22,6 +21,13 @@ function extractDealId(value: string): string {
   const match = value.match(/^(?:deal|note|founders|link|refresh|escalate|archive):(.+)$/);
   if (!match) throw new Error(`Invalid action value: ${value}`);
   return match[1];
+}
+
+/**
+ * Get channel ID from body
+ */
+function getChannelId(body: BlockAction): string | undefined {
+  return body.channel?.id;
 }
 
 /**
@@ -34,6 +40,7 @@ export function registerActionHandlers(app: App): void {
 
     try {
       const dealId = extractDealId(body.actions[0].value);
+      const channelId = getChannelId(body);
       const deal = await dealService.getDealById(dealId);
       if (!deal) {
         logger.error('Deal not found', { dealId });
@@ -42,7 +49,7 @@ export function registerActionHandlers(app: App): void {
 
       await client.views.open({
         trigger_id: body.trigger_id,
-        view: buildAssignOwnerModal(dealId, deal.organization.name),
+        view: buildAssignOwnerModal(dealId, deal.organization.name, channelId),
       });
     } catch (error) {
       logger.error('Error opening assign owner modal', { error });
@@ -55,6 +62,7 @@ export function registerActionHandlers(app: App): void {
 
     try {
       const dealId = extractDealId(body.actions[0].value);
+      const channelId = getChannelId(body);
       const deal = await dealService.getDealById(dealId);
       if (!deal) {
         logger.error('Deal not found', { dealId });
@@ -67,7 +75,8 @@ export function registerActionHandlers(app: App): void {
           dealId,
           deal.organization.name,
           deal.nextStepText || undefined,
-          deal.nextStepDueAt || undefined
+          deal.nextStepDueAt || undefined,
+          channelId
         ),
       });
     } catch (error) {
@@ -81,6 +90,7 @@ export function registerActionHandlers(app: App): void {
 
     try {
       const dealId = extractDealId(body.actions[0].value);
+      const channelId = getChannelId(body);
       const deal = await dealService.getDealById(dealId);
       if (!deal) {
         logger.error('Deal not found', { dealId });
@@ -93,7 +103,8 @@ export function registerActionHandlers(app: App): void {
           dealId,
           deal.organization.name,
           deal.status,
-          deal.stage
+          deal.stage,
+          channelId
         ),
       });
     } catch (error) {
@@ -107,6 +118,7 @@ export function registerActionHandlers(app: App): void {
 
     try {
       const dealId = extractDealId(body.actions[0].value);
+      const channelId = getChannelId(body);
       const deal = await dealService.getDealById(dealId);
       if (!deal) {
         logger.error('Deal not found', { dealId });
@@ -118,7 +130,8 @@ export function registerActionHandlers(app: App): void {
         view: buildAddTaskModal(
           dealId,
           deal.organization.name,
-          deal.owner?.slackUserId || undefined
+          deal.owner?.slackUserId || undefined,
+          channelId
         ),
       });
     } catch (error) {
@@ -172,7 +185,15 @@ export function registerActionHandlers(app: App): void {
 
     try {
       const selectedValue = body.actions[0].selected_option.value;
-      const [action, dealId] = selectedValue.split(':');
+      const parts = selectedValue.split(':');
+
+      if (parts.length !== 2) {
+        logger.error('Invalid overflow menu value format', { selectedValue });
+        return;
+      }
+
+      const [action, dealId] = parts;
+      const channelId = getChannelId(body);
 
       const deal = await dealService.getDealById(dealId);
       if (!deal) {
@@ -184,14 +205,14 @@ export function registerActionHandlers(app: App): void {
         case 'note':
           await client.views.open({
             trigger_id: body.trigger_id,
-            view: buildAddNoteModal(dealId, deal.organization.name),
+            view: buildAddNoteModal(dealId, deal.organization.name, channelId),
           });
           break;
 
         case 'archive':
           await client.views.open({
             trigger_id: body.trigger_id,
-            view: buildArchiveModal(dealId, deal.organization.name),
+            view: buildArchiveModal(dealId, deal.organization.name, channelId),
           });
           break;
 
@@ -250,7 +271,14 @@ export function registerActionHandlers(app: App): void {
 
         case 'founders':
         case 'link':
-          // TODO: Implement founders/link modals
+          // Post ephemeral to inform user
+          if (channelId) {
+            await client.chat.postEphemeral({
+              channel: channelId,
+              user: body.user.id,
+              text: `ℹ️ The "${action}" feature is coming soon.`,
+            });
+          }
           logger.info(`Action ${action} not yet implemented`);
           break;
       }

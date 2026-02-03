@@ -4,11 +4,15 @@ import { DealStatus } from '../../types';
 /**
  * Build the Assign Owner modal
  */
-export function buildAssignOwnerModal(dealId: string, companyName: string): ModalView {
+export function buildAssignOwnerModal(
+  dealId: string,
+  companyName: string,
+  channelId?: string
+): ModalView {
   return {
     type: 'modal',
     callback_id: 'assign_owner_submit',
-    private_metadata: JSON.stringify({ dealId }),
+    private_metadata: JSON.stringify({ dealId, channelId }),
     title: {
       type: 'plain_text',
       text: 'Assign Owner',

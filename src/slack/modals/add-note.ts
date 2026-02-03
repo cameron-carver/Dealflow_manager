@@ -3,11 +3,15 @@ import { ModalView } from '@slack/bolt';
 /**
  * Build the Add Note modal
  */
-export function buildAddNoteModal(dealId: string, companyName: string): ModalView {
+export function buildAddNoteModal(
+  dealId: string,
+  companyName: string,
+  channelId?: string
+): ModalView {
   return {
     type: 'modal',
     callback_id: 'add_note_submit',
-    private_metadata: JSON.stringify({ dealId }),
+    private_metadata: JSON.stringify({ dealId, channelId }),
     title: {
       type: 'plain_text',
       text: 'Add Note',

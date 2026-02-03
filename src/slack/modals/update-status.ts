@@ -8,7 +8,8 @@ export function buildUpdateStatusModal(
   dealId: string,
   companyName: string,
   currentStatus?: DealStatus,
-  currentStage?: DealStage
+  currentStage?: DealStage,
+  channelId?: string
 ): ModalView {
   const statusOptions = [
     { text: 'New', value: DealStatus.new },
@@ -42,7 +43,7 @@ export function buildUpdateStatusModal(
   return {
     type: 'modal',
     callback_id: 'update_status_submit',
-    private_metadata: JSON.stringify({ dealId, currentStage }),
+    private_metadata: JSON.stringify({ dealId, currentStage, channelId }),
     title: {
       type: 'plain_text',
       text: 'Update Status',
